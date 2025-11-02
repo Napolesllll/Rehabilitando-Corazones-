@@ -1,0 +1,663 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
+// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
+
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==========================================
+// MODELOS DE USUARIO Y AUTENTICACIÓN
+// ==========================================
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  password      String    // Hasheado con bcrypt
+  role          Role      @default(PATIENT)
+  name          String
+  phone         String?
+  avatar        String?
+  isActive      Boolean   @default(true)
+  emailVerified DateTime?
+  
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  
+  // Relaciones
+  patient       Patient?
+  counselor     Counselor?
+  volunteer     Volunteer?
+  sessions      Session[]
+  journalEntries JournalEntry[]
+  emergencyCalls EmergencyCall[]
+  communityPosts CommunityPost[]
+  postLikes     PostLike[]
+  notifications Notification[]
+  
+  @@index([email])
+  @@map("users")
+}
+
+enum Role {
+  ADMIN
+  COUNSELOR
+  PATIENT
+  VOLUNTEER
+  FAMILY
+}
+
+// ==========================================
+// PERFIL DE PACIENTE
+// ==========================================
+
+model Patient {
+  id              String    @id @default(cuid())
+  userId          String    @unique
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  // Información de admisión
+  admissionDate   DateTime  @default(now())
+  dateOfBirth     DateTime
+  gender          Gender
+  address         String?
+  city            String?
+  
+  // Información médica sensible (encriptada en la app)
+  diagnosis       String[]  // Array de diagnósticos
+  allergies       String?
+  medications     String?
+  medicalHistory  String?   @db.Text
+  
+  // Contacto de emergencia
+  emergencyContactName  String
+  emergencyContactPhone String
+  emergencyRelationship String
+  
+  // Estado del programa
+  currentPhase    Int       @default(1)
+  programStatus   ProgramStatus @default(ACTIVE)
+  sobrietyDate    DateTime?
+  admissionNotes  String?   @db.Text
+  
+  // Métricas
+  totalSessions   Int       @default(0)
+  completedGoals  Int       @default(0)
+  
+  // Relaciones
+  sessions        Session[]
+  progress        Progress[]
+  goals           Goal[]
+  achievements    Achievement[]
+  notes           CounselorNote[]
+  
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  
+  @@index([userId])
+  @@index([programStatus])
+  @@map("patients")
+}
+
+enum Gender {
+  MALE
+  FEMALE
+  OTHER
+  PREFER_NOT_TO_SAY
+}
+
+enum ProgramStatus {
+  ACTIVE
+  WAITING
+  SUSPENDED
+  GRADUATED
+  WITHDRAWN
+}
+
+// ==========================================
+// CONSEJEROS Y VOLUNTARIOS
+// ==========================================
+
+model Counselor {
+  id              String    @id @default(cuid())
+  userId          String    @unique
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  specialization  String[]
+  license         String?
+  licenseExpiry   DateTime?
+  yearsExperience Int?
+  bio             String?   @db.Text
+  maxPatients     Int       @default(20)
+  
+  // Relaciones
+  sessions        Session[]
+  notes           CounselorNote[]
+  
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  
+  @@map("counselors")
+}
+
+model Volunteer {
+  id              String    @id @default(cuid())
+  userId          String    @unique
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  skills          String[]
+  availability    String[]
+  hoursContributed Int     @default(0)
+  
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  
+  @@map("volunteers")
+}
+
+// ==========================================
+// SESIONES Y CITAS
+// ==========================================
+
+model Session {
+  id              String    @id @default(cuid())
+  
+  // Participantes
+  patientId       String
+  patient         Patient   @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  counselorId     String?
+  counselor       Counselor? @relation(fields: [counselorId], references: [id], onDelete: SetNull)
+  userId          String
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  // Detalles de la sesión
+  type            SessionType
+  title           String?
+  description     String?   @db.Text
+  location        String?
+  meetingLink     String?
+  
+  // Programación
+  scheduledAt     DateTime
+  completedAt     DateTime?
+  cancelledAt     DateTime?
+  duration        Int?      // minutos
+  
+  // Estado y notas
+  status          SessionStatus @default(SCHEDULED)
+  notes           String?   @db.Text // Encriptado
+  patientFeedback String?   @db.Text
+  counselorRating Int?      // 1-5
+  
+  // Recordatorios
+  reminderSent    Boolean   @default(false)
+  reminderSentAt  DateTime?
+  
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  
+  @@index([patientId])
+  @@index([counselorId])
+  @@index([scheduledAt])
+  @@index([status])
+  @@map("sessions")
+}
+
+enum SessionType {
+  INDIVIDUAL      // Terapia individual
+  GROUP          // Sesión grupal
+  FAMILY         // Terapia familiar
+  WORKSHOP       // Taller educativo
+  EMERGENCY      // Sesión de emergencia
+  EVALUATION     // Evaluación inicial
+  FOLLOWUP       // Seguimiento
+}
+
+enum SessionStatus {
+  SCHEDULED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+  RESCHEDULED
+}
+
+// ==========================================
+// PROGRESO Y SEGUIMIENTO
+// ==========================================
+
+model Progress {
+  id              String    @id @default(cuid())
+  patientId       String
+  patient         Patient   @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  
+  date            DateTime  @default(now())
+  sobrietyDays    Int
+  mood            Int       // 1-10
+  cravingLevel    Int       // 1-10
+  anxietyLevel    Int?      // 1-10
+  sleepQuality    Int?      // 1-10
+  physicalHealth  Int?      // 1-10
+  
+  notes           String?   @db.Text
+  triggers        String[]
+  copingStrategies String[]
+  
+  createdAt       DateTime  @default(now())
+  
+  @@index([patientId])
+  @@index([date])
+  @@map("progress_entries")
+}
+
+model Goal {
+  id              String    @id @default(cuid())
+  patientId       String
+  patient         Patient   @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  
+  title           String
+  description     String?   @db.Text
+  category        GoalCategory
+  targetDate      DateTime?
+  completed       Boolean   @default(false)
+  completedAt     DateTime?
+  progress        Int       @default(0) // 0-100
+  
+  milestones      Json?     // Array de mini-objetivos
+  
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  
+  @@index([patientId])
+  @@index([completed])
+  @@map("goals")
+}
+
+enum GoalCategory {
+  SOBRIETY
+  MENTAL_HEALTH
+  PHYSICAL_HEALTH
+  RELATIONSHIPS
+  CAREER
+  EDUCATION
+  SPIRITUAL
+  PERSONAL
+}
+
+model Achievement {
+  id              String    @id @default(cuid())
+  patientId       String
+  patient         Patient   @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  
+  type            AchievementType
+  title           String
+  description     String?
+  icon            String?
+  unlockedAt      DateTime  @default(now())
+  
+  @@index([patientId])
+  @@map("achievements")
+}
+
+enum AchievementType {
+  FIRST_DAY
+  SEVEN_DAYS
+  THIRTY_DAYS
+  NINETY_DAYS
+  SIX_MONTHS
+  ONE_YEAR
+  TWO_YEARS
+  FIRST_SESSION
+  TEN_SESSIONS
+  FIFTY_SESSIONS
+  GOAL_COMPLETED
+  ALL_PHASES
+  COMMUNITY_HELPER
+}
+
+// ==========================================
+// DIARIO PERSONAL
+// ==========================================
+
+model JournalEntry {
+  id              String    @id @default(cuid())
+  userId          String
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  title           String?
+  content         String    @db.Text // Encriptado
+  mood            Int       // 1-10
+  cravingLevel    Int?      // 1-10
+  tags            String[]
+  isPrivate       Boolean   @default(true)
+  
+  gratitude       String[]  // Lista de cosas por las que está agradecido
+  challenges      String[]  // Desafíos del día
+  victories       String[]  // Victorias del día
+  
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  
+  @@index([userId])
+  @@index([createdAt])
+  @@map("journal_entries")
+}
+
+// ==========================================
+// NOTAS DE CONSEJEROS (PRIVADAS)
+// ==========================================
+
+model CounselorNote {
+  id              String    @id @default(cuid())
+  patientId       String
+  patient         Patient   @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  counselorId     String
+  counselor       Counselor @relation(fields: [counselorId], references: [id], onDelete: Cascade)
+  
+  content         String    @db.Text // Encriptado
+  category        NoteCategory
+  isConfidential  Boolean   @default(true)
+  
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  
+  @@index([patientId])
+  @@index([counselorId])
+  @@map("counselor_notes")
+}
+
+enum NoteCategory {
+  SESSION_SUMMARY
+  OBSERVATION
+  RISK_ASSESSMENT
+  PROGRESS_UPDATE
+  INCIDENT_REPORT
+  RECOMMENDATION
+}
+
+// ==========================================
+// SISTEMA DE CRISIS
+// ==========================================
+
+model EmergencyCall {
+  id              String    @id @default(cuid())
+  userId          String
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  reason          EmergencyReason
+  urgencyLevel    Int       // 1-10
+  description     String?   @db.Text
+  location        String?
+  
+  // Respuesta
+  respondedBy     String?
+  responseTime    DateTime?
+  resolution      String?   @db.Text
+  resolved        Boolean   @default(false)
+  resolvedAt      DateTime?
+  
+  // Seguimiento
+  followUpRequired Boolean  @default(false)
+  followUpDate    DateTime?
+  notes           String?   @db.Text
+  
+  createdAt       DateTime  @default(now())
+  
+  @@index([userId])
+  @@index([resolved])
+  @@index([createdAt])
+  @@map("emergency_calls")
+}
+
+enum EmergencyReason {
+  SUICIDAL_THOUGHTS
+  PANIC_ATTACK
+  SEVERE_CRAVING
+  RELAPSE
+  VIOLENCE
+  MEDICAL
+  FAMILY_CRISIS
+  OTHER
+}
+
+// ==========================================
+// RECURSOS EDUCATIVOS
+// ==========================================
+
+model Resource {
+  id              String    @id @default(cuid())
+  title           String
+  description     String    @db.Text
+  content         String    @db.Text
+  category        ResourceCategory
+  type            ResourceType
+  
+  // Archivos multimedia
+  fileUrl         String?
+  thumbnailUrl    String?
+  duration        Int?      // Para videos/audios (segundos)
+  
+  // Acceso
+  isPublic        Boolean   @default(true)
+  requiredPhase   Int?      // Fase mínima requerida
+  
+  // Métricas
+  views           Int       @default(0)
+  likes           Int       @default(0)
+  
+  // SEO
+  slug            String    @unique
+  tags            String[]
+  
+  // Autor
+  authorId        String?
+  publishedAt     DateTime?
+  
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  
+  @@index([category])
+  @@index([type])
+  @@index([isPublic])
+  @@map("resources")
+}
+
+enum ResourceCategory {
+  ADDICTION
+  MENTAL_HEALTH
+  FAMILY_SUPPORT
+  SPIRITUALITY
+  RELAPSE_PREVENTION
+  COPING_SKILLS
+  NUTRITION
+  EXERCISE
+  MEDITATION
+  CAREER
+  GENERAL
+}
+
+enum ResourceType {
+  ARTICLE
+  VIDEO
+  AUDIO
+  PDF
+  EXERCISE
+  MEDITATION
+  WORKSHEET
+}
+
+// ==========================================
+// COMUNIDAD Y APOYO ENTRE PARES
+// ==========================================
+
+model CommunityPost {
+  id              String    @id @default(cuid())
+  userId          String
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  content         String    @db.Text
+  isAnonymous     Boolean   @default(false)
+  category        PostCategory
+  
+  // Moderación
+  isApproved      Boolean   @default(false)
+  moderatedBy     String?
+  moderatedAt     DateTime?
+  reportCount     Int       @default(0)
+  
+  // Interacciones
+  likes           PostLike[]
+  likesCount      Int       @default(0)
+  
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  
+  @@index([userId])
+  @@index([isApproved])
+  @@index([createdAt])
+  @@map("community_posts")
+}
+
+enum PostCategory {
+  SUPPORT
+  VICTORY
+  QUESTION
+  ADVICE
+  GRATITUDE
+  MILESTONE
+}
+
+model PostLike {
+  id              String    @id @default(cuid())
+  userId          String
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  postId          String
+  post            CommunityPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  
+  createdAt       DateTime  @default(now())
+  
+  @@unique([userId, postId])
+  @@index([postId])
+  @@map("post_likes")
+}
+
+// ==========================================
+// NOTIFICACIONES
+// ==========================================
+
+model Notification {
+  id              String    @id @default(cuid())
+  userId          String
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  type            NotificationType
+  title           String
+  message         String    @db.Text
+  actionUrl       String?
+  
+  read            Boolean   @default(false)
+  readAt          DateTime?
+  
+  createdAt       DateTime  @default(now())
+  
+  @@index([userId])
+  @@index([read])
+  @@map("notifications")
+}
+
+enum NotificationType {
+  SESSION_REMINDER
+  GOAL_ACHIEVED
+  MILESTONE_REACHED
+  NEW_MESSAGE
+  SYSTEM
+  EMERGENCY
+}
+
+// ==========================================
+// DONACIONES
+// ==========================================
+
+model Donation {
+  id              String    @id @default(cuid())
+  
+  // Donante (opcional - puede ser anónimo)
+  donorName       String?
+  donorEmail      String?
+  donorPhone      String?
+  
+  // Monto
+  amount          Float
+  currency        String    @default("COP")
+  
+  // Pago
+  paymentMethod   String?
+  transactionId   String?   @unique
+  status          DonationStatus
+  
+  // Mensaje
+  message         String?   @db.Text
+  isAnonymous     Boolean   @default(false)
+  
+  // Recibo
+  receiptUrl      String?
+  certificateUrl  String?
+  
+  createdAt       DateTime  @default(now())
+  
+  @@index([status])
+  @@index([createdAt])
+  @@map("donations")
+}
+
+enum DonationStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  REFUNDED
+}
+
+// ==========================================
+// CONFIGURACIÓN DEL SISTEMA
+// ==========================================
+
+model SystemConfig {
+  id              String    @id @default(cuid())
+  key             String    @unique
+  value           String    @db.Text
+  description     String?
+  
+  updatedAt       DateTime  @updatedAt
+  
+  @@map("system_config")
+}
+
+// ==========================================
+// AUDITORÍA Y LOGS
+// ==========================================
+
+model AuditLog {
+  id              String    @id @default(cuid())
+  userId          String?
+  action          String
+  entity          String
+  entityId        String?
+  changes         Json?
+  ipAddress       String?
+  userAgent       String?
+  
+  createdAt       DateTime  @default(now())
+  
+  @@index([userId])
+  @@index([entity])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
